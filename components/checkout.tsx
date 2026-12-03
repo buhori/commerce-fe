@@ -9,7 +9,7 @@ import { cartItemsOptions, preorderItemsOptions } from "@/lib/cart-queries";
 import { useRouter } from "next/navigation";
 import { getCartUnitPrice, getCartVariantId } from "@/lib/cart";
 import { StoreEventOnMount } from "./plugin-scripts";
-import { checkoutErrorMessage, couponErrorMessage, fieldError, gatewayFeeAmount, gatewayFeeRate, isManualPayment, jsonHeaders, readCoupon, readOrderId, shippingOptionLabel, type AddressDetails, type AppliedCoupon, type BankChoice, type PaymentMethod, type ShippingOption } from "@/lib/checkout";
+import { checkoutErrorMessage, couponDiscountFor, couponErrorMessage, fieldError, gatewayFeeAmount, gatewayFeeRate, isManualPayment, jsonHeaders, readCoupon, readOrderId, shippingOptionLabel, type AddressDetails, type AppliedCoupon, type BankChoice, type PaymentMethod, type ShippingOption } from "@/lib/checkout";
 import { addDays, formatDate, formatPrice } from "@/lib/format";
 import { preorderDays } from "@/lib/store-shared";
 import { ProductImage } from "./product-image";
@@ -159,8 +159,10 @@ export function Checkout({ currency, preorder = false, coupons = false }: { curr
   const prices = items.map((item) => getCartUnitPrice(item));
   const totalKnown = prices.every((price) => price !== null);
   const total = items.reduce((sum, item, index) => sum + (prices[index] ?? 0) * item.amount, 0);
-  // Backend tidak memotong melebihi subtotal barang; ongkos kirim tidak ikut dipotong.
-  const couponDiscount = activeCoupon ? Math.min(activeCoupon.discount, total) : 0;
+  // Kupon barang tidak memotong melebihi subtotal; kupon ongkir tidak melebihi ongkir (null sampai kurir dipilih).
+  const couponDiscountKnown = activeCoupon ? couponDiscountFor(activeCoupon, total, shippingCost) : 0;
+  const couponDiscount = couponDiscountKnown ?? 0;
+  const shippingCoupon = activeCoupon?.applies_to === "shipping";
   // Biaya admin payment gateway yang dibebankan ke pembeli (metode online); dihitung ulang dan disimpan di server.
   const paymentFee = shippingCost !== null && payment?.fee?.charged_to_customer ? gatewayFeeAmount(total - couponDiscount + shippingCost, payment.fee) : 0;
   const longestPreorder = Math.max(0, ...items.map((item) => preorderDays(item.product)));
@@ -308,7 +310,7 @@ export function Checkout({ currency, preorder = false, coupons = false }: { curr
         )}
         <div className="cart-subtotal"><span>Subtotal</span><strong>{totalKnown ? formatPrice(total, currency) : "Belum tersedia"}</strong></div>
         {activeCoupon && totalKnown && (
-          <div className="checkout-coupon-discount"><span>Kupon {activeCoupon.code}</span><strong>−{formatPrice(couponDiscount, currency)}</strong></div>
+          <div className="checkout-coupon-discount"><span>{shippingCoupon ? "Diskon ongkir" : "Kupon"} {activeCoupon.code}</span><strong>{couponDiscountKnown === null ? "Setelah kurir dipilih" : `−${formatPrice(couponDiscount, currency)}`}</strong></div>
         )}
         {digitalOnly
           ? <div><span>Ongkos kirim</span><strong>Tidak ada (produk digital)</strong></div>

@@ -22,7 +22,7 @@ function loadModule(file) {
 const { priceView, discountEndDate } = loadModule("../lib/price.ts");
 const { readDiscount, readPricing, readProductPage } = loadModule("../lib/store-shared.ts");
 const { getCartUnitPrice, getCartOriginalUnitPrice } = loadModule("../lib/cart.ts");
-const { readCoupon, couponErrorMessage, fieldError, readOrderDiscount, readOrder } = loadModule("../lib/checkout.ts");
+const { readCoupon, couponDiscountFor, couponErrorMessage, fieldError, readOrderDiscount, readOrder } = loadModule("../lib/checkout.ts");
 const { priceRange } = loadModule("../lib/seo.ts");
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -117,13 +117,26 @@ test("cart lines use the backend unit price and strike through the original pric
 });
 
 test("applied coupons are read from the backend response", () => {
-  const body = { data: { code: "HEMAT10", type: "percent", value: 10, discount: 15000, product_id: null, label: "-10%" } };
+  const body = { data: { code: "HEMAT10", type: "percent", value: 10, max_discount: 15000, applies_to: "order", discount: 15000, product_id: null, label: "-10%" } };
   assert.deepEqual(plain(readCoupon(body)), body.data);
   assert.deepEqual(plain(readCoupon({ code: " PRODUK ", type: "x", value: "5", discount: 0, product_id: 7 })),
-    { code: "PRODUK", type: "fixed", value: 0, discount: 0, product_id: 7, label: "" });
+    { code: "PRODUK", type: "fixed", value: 0, max_discount: null, applies_to: "order", discount: 0, product_id: 7, label: "" });
   for (const value of [null, {}, { data: null }, { data: { code: "", discount: 1 } }, { data: { code: "A", discount: -1 } }, { data: { code: "A", discount: "1000" } }, { data: { code: "A" } }]) {
     assert.throws(() => readCoupon(value));
   }
+});
+
+test("a shipping coupon comes off the chosen shipping cost, never more than it, as the backend counts it", () => {
+  const shipping = readCoupon({ data: { code: "ONGKIR50", type: "percent", value: 50, max_discount: 5000, applies_to: "shipping", discount: 0, product_id: null, label: "-50%" } });
+  assert.equal(couponDiscountFor(shipping, 130000, null), null);
+  assert.equal(couponDiscountFor(shipping, 130000, 8000), 4000);
+  assert.equal(couponDiscountFor(shipping, 130000, 18000), 5000);
+  const free = readCoupon({ data: { code: "GRATISONGKIR", type: "fixed", value: 1000000, applies_to: "shipping", discount: 0, product_id: null } });
+  assert.equal(couponDiscountFor(free, 30000, 12000), 12000);
+  assert.equal(couponDiscountFor(free, 30000, 0), 0);
+  // Kupon barang: potongan dari backend, dibatasi subtotal, tanpa melihat ongkir.
+  const order = readCoupon({ data: { code: "HEMAT", type: "fixed", value: 50000, discount: 50000, product_id: null } });
+  assert.equal(couponDiscountFor(order, 30000, null), 30000);
 });
 
 test("coupon errors show the validation message for the field, never server details", () => {

@@ -215,7 +215,11 @@ export interface AppliedCoupon {
   code: string;
   type: "percent" | "fixed";
   value: number;
-  /** Potongan rupiah untuk isi keranjang saat diperiksa. */
+  /** Batas potongan kupon persen; null bila tanpa batas atau kupon nominal tetap. */
+  max_discount: number | null;
+  /** Yang dipotong: harga barang (`order`) atau ongkos kirim (`shipping`). */
+  applies_to: "order" | "shipping";
+  /** Potongan rupiah untuk isi keranjang saat diperiksa; kupon ongkir 0 sampai kurir dipilih. */
   discount: number;
   /** Kupon khusus satu produk; null bila berlaku untuk seluruh keranjang. */
   product_id: number | null;
@@ -243,6 +247,8 @@ export interface OrderSummary {
   bank_account: BankAccount | null;
   // Gambar QRIS statis milik toko; hanya terisi untuk pesanan QRIS.
   qris_image: string | null;
+  /** QRIS toko dengan nominal tagihan sudah terisi (QRIS dinamis), selama menunggu pembayaran; null bila memakai gambar statis. */
+  qris_code: string | null;
   shipping_method: string | null;
   /** Logo kurir pesanan; null bila backend belum punya logonya. */
   shipping_logo: string | null;
@@ -646,6 +652,11 @@ function readBankAccount(value: unknown): BankAccount | null {
   }
 }
 
+/** Isi QRIS (EMVCo) dari backend: diawali versi "000201", hanya karakter yang boleh ada di kode QR-nya. */
+export function readQrisCode(value: unknown): string | null {
+  return typeof value === "string" && value.length <= 512 && /^000201[\x20-\x7E]+$/.test(value) ? value : null;
+}
+
 export function readOrder(data: unknown): OrderSummary {
   const row = (data && typeof data === "object" && "data" in data ? data.data : data) as Record<string, unknown>;
   const money = ["total", "shipping_cost", "grand_total"] as const;
@@ -669,6 +680,7 @@ export function readOrder(data: unknown): OrderSummary {
     payment_method_name: typeof payment?.method?.name === "string" ? payment.method.name : null,
     bank_account: readBankAccount(payment?.bank_account),
     qris_image: readHttpUrl(payment?.qris_image),
+    qris_code: readQrisCode(row.qris_code),
     shipping_method: typeof shipping?.method?.name === "string"
       ? shippingOptionLabel({ courier_name: shipping.method.name, service: typeof shipping.service === "string" && shipping.service ? shipping.service : null })
       : null,
@@ -729,14 +741,31 @@ export function readCoupon(data: unknown): AppliedCoupon {
     throw new Error("Kupon belum dapat diperiksa. Silakan coba lagi.");
   }
   const value = row.value;
+  const maxDiscount = row.max_discount;
   return {
     code: row.code.trim(),
     type: row.type === "percent" ? "percent" : "fixed",
     value: typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0,
+    max_discount: typeof maxDiscount === "number" && Number.isFinite(maxDiscount) && maxDiscount > 0 ? maxDiscount : null,
+    applies_to: row.applies_to === "shipping" ? "shipping" : "order",
     discount,
     product_id: Number.isSafeInteger(row.product_id) && (row.product_id as number) > 0 ? row.product_id as number : null,
     label: typeof row.label === "string" ? row.label.trim() : "",
   };
+}
+
+/**
+ * Potongan kupon untuk ringkasan checkout, sama dengan hitungan backend (DiscountService::amountOff). Kupon barang
+ * memakai potongan dari backend, dibatasi subtotal; kupon ongkir dihitung dari ongkir pilihan dan tidak pernah
+ * melebihi ongkirnya; null selama kurir belum dipilih.
+ */
+export function couponDiscountFor(coupon: AppliedCoupon, itemsTotal: number, shippingCost: number | null): number | null {
+  if (coupon.applies_to !== "shipping") return Math.min(coupon.discount, itemsTotal);
+  if (shippingCost === null) return null;
+  if (shippingCost <= 0 || coupon.value <= 0) return 0;
+  let off = coupon.type === "percent" ? Math.round(shippingCost * Math.min(coupon.value, 100) / 100) : coupon.value;
+  if (coupon.type === "percent" && coupon.max_discount !== null) off = Math.min(off, coupon.max_discount);
+  return Math.max(0, Math.min(off, shippingCost));
 }
 
 /** Pesan pertama Laravel untuk satu field 422, mis. errors.code atau errors.coupon_code. */

@@ -2,7 +2,8 @@
 
 import { PurchaseCompletedEvent } from "./plugin-scripts";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { QRCodeCanvas } from "qrcode.react";
 import { useRouter } from "next/navigation";
 import { readOrder, shouldPollPayment, usesOnlinePayment, type OrderSummary } from "@/lib/checkout";
 import { formatDate, formatPrice } from "@/lib/format";
@@ -278,6 +279,12 @@ export function OrderPayment({ orderId, currency, storeName }: { orderId: string
                     </div>
                     <PaymentProofForm order={order} onUploaded={(updated) => setState({ status: "ready", order: updated })} />
                   </section>
+                ) : qris && order.qris_code ? (
+                  <section className="payment-bank" aria-labelledby="payment-qris-title">
+                    <div className="payment-section-heading"><span className="payment-small-icon"><Icon name="qr" /></span><div><h3 id="payment-qris-title">Scan QRIS</h3><p>{order.payment_method_name ?? "QRIS"} · {storeName}</p></div></div>
+                    <DynamicQris code={order.qris_code} amount={order.grand_total} currency={currency} orderId={order.id} storeName={storeName} />
+                    <PaymentProofForm order={order} onUploaded={(updated) => setState({ status: "ready", order: updated })} />
+                  </section>
                 ) : qris && order.qris_image ? (
                   <section className="payment-bank" aria-labelledby="payment-qris-title">
                     <div className="payment-section-heading"><span className="payment-small-icon"><Icon name="qr" /></span><div><h3 id="payment-qris-title">Scan QRIS</h3><p>{order.payment_method_name ?? "QRIS"} · {storeName}</p></div></div>
@@ -401,5 +408,46 @@ export function OrderPayment({ orderId, currency, storeName }: { orderId: string
         </aside>
       </div>
     </div>
+  );
+}
+
+/**
+ * QRIS toko dengan nominal tagihan sudah terisi: pembeli cukup scan dan konfirmasi, tanpa mengetik nominal. Diunduh
+ * sebagai PNG supaya bisa dipilih dari galeri di aplikasi e-wallet atau m-banking pada ponsel yang sama.
+ */
+function DynamicQris({ code, amount, currency, orderId, storeName }: { code: string; amount: number; currency: string; orderId: number; storeName: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+
+  function download() {
+    try {
+      const link = document.createElement("a");
+      link.href = canvas.current!.toDataURL("image/png");
+      link.download = `qris-pesanan-${orderId}.png`;
+      link.click();
+      setDownloadFailed(false);
+    } catch {
+      setDownloadFailed(true);
+    }
+  }
+
+  return (
+    <>
+      <div className="payment-qris-code">
+        <QRCodeCanvas ref={canvas} value={code} size={280} level="M" marginSize={2} bgColor="#ffffff" fgColor="#000000"
+          role="img" aria-label={`Kode QRIS ${storeName} untuk membayar ${formatPrice(amount, currency)}`} />
+      </div>
+      <p className="payment-online-qr-amount"><span>Total</span><strong>{formatPrice(amount, currency)}</strong></p>
+      <ol className="payment-qris-steps">
+        <li>Buka aplikasi e-wallet atau m-banking yang mendukung QRIS.</li>
+        <li>Scan kode di atas. Jika membayar dari ponsel yang sama, unduh QR lalu pilih dari galeri di aplikasi.</li>
+        <li>Pastikan nominal yang muncul <strong>{formatPrice(amount, currency)}</strong>, lalu konfirmasi pembayaran.</li>
+        <li>Simpan bukti pembayaran, lalu unggah lewat formulir di bawah.</li>
+      </ol>
+      <div className="payment-qris-actions">
+        <Button variant="secondary" size="sm" onClick={download}><Icon name="download" />Unduh QR</Button>
+      </div>
+      {downloadFailed && <p className="field-hint copy-failed" role="alert">QR belum dapat diunduh. Ambil tangkapan layar sebagai gantinya.</p>}
+    </>
   );
 }

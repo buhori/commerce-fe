@@ -155,6 +155,14 @@ test("order responses expose the amount to transfer and tolerate a payment witho
   assert.equal(qris.unique_payment_code, null);
   assert.equal(qris.bank_account, null);
   assert.equal(qris.shipping_method, null);
+  assert.equal(qris.qris_code, null);
+
+  // QRIS dinamis dari backend: dipakai apa adanya untuk digambar; selain isi QRIS diabaikan (pakai gambar statis).
+  const code = "00020101021226120008ID.TOKO5204594253033605404100058 02ID5905TOKO A6304ABCD".replace(" ", "");
+  assert.equal(readOrder({ id: 4, status: "pending", total: 1000, shipping_cost: 0, grand_total: 1000, qris_code: code, payment: null, shipping: null }).qris_code, code);
+  for (const value of ["https://example.test", "000201\nX", 42, "000201".padEnd(600, "1")]) {
+    assert.equal(readOrder({ id: 4, status: "pending", total: 1000, shipping_cost: 0, grand_total: 1000, qris_code: value, payment: null, shipping: null }).qris_code, null);
+  }
 
   assert.throws(() => readOrder({ message: "Keranjang kosong, tidak ada yang bisa di-checkout." }));
   assert.throws(() => readOrder({ id: 2, total: 1000, shipping_cost: 0 }));
